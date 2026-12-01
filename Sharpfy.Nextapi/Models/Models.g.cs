@@ -109,6 +109,21 @@ public sealed record CnpjItemResponsePartner
     [JsonPropertyName("paisOrigem")] public string? PaisOrigem { get; init; }
 }
 
+public sealed record CnpjLoteRequest
+{
+    [JsonPropertyName("cnpjs")] public IReadOnlyList<string>? Cnpjs { get; init; }
+    [JsonPropertyName("referencia")] public string? Referencia { get; init; }
+    [JsonPropertyName("permitirParcial")] public bool? PermitirParcial { get; init; }
+}
+
+public sealed record CnpjLoteTempoRealRequest
+{
+    [JsonPropertyName("cnpjs")] public IReadOnlyList<string>? Cnpjs { get; init; }
+    [JsonPropertyName("referencia")] public string? Referencia { get; init; }
+    [JsonPropertyName("permitirParcial")] public bool? PermitirParcial { get; init; }
+    [JsonPropertyName("toleranceDays")] public int? ToleranceDays { get; init; }
+}
+
 public sealed record CnpjRelacionamentoAlvo
 {
     [JsonPropertyName("cnpj")] public string? Cnpj { get; init; }
@@ -306,6 +321,82 @@ public sealed record IErrorCodeModel
     [JsonPropertyName("status")] public string? Status { get; init; }
     [JsonPropertyName("code")] public int? Code { get; init; }
     [JsonPropertyName("message")] public string? Message { get; init; }
+}
+
+public sealed record JobContagensResponse
+{
+    [JsonPropertyName("total")] public int? Total { get; init; }
+    [JsonPropertyName("repetidos")] public int? Repetidos { get; init; }
+    [JsonPropertyName("invalidos")] public int? Invalidos { get; init; }
+    [JsonPropertyName("pendentes")] public int? Pendentes { get; init; }
+    [JsonPropertyName("processados")] public int? Processados { get; init; }
+    [JsonPropertyName("ok")] public int? Ok { get; init; }
+    [JsonPropertyName("naoEncontrados")] public int? NaoEncontrados { get; init; }
+    [JsonPropertyName("erros")] public int? Erros { get; init; }
+    [JsonPropertyName("naoProcessados")] public int? NaoProcessados { get; init; }
+}
+
+public sealed record JobItemErroResponse
+{
+    [JsonPropertyName("codigo")] public string? Codigo { get; init; }
+    [JsonPropertyName("mensagem")] public string? Mensagem { get; init; }
+}
+
+public sealed record JobItemResponse
+{
+    [JsonPropertyName("posicao")] public int? Posicao { get; init; }
+    [JsonPropertyName("entrada")] public string? Entrada { get; init; }
+    [JsonPropertyName("cnpj")] public string? Cnpj { get; init; }
+    [JsonPropertyName("situacao")] public string? Situacao { get; init; }
+    [JsonPropertyName("creditos")] public int? Creditos { get; init; }
+    [JsonPropertyName("processadoEm")] public DateTimeOffset? ProcessadoEm { get; init; }
+    [JsonPropertyName("erro")] public JobItemErroResponse? Erro { get; init; }
+    [JsonPropertyName("resultado")] public JsonElement? Resultado { get; init; }
+}
+
+public sealed record JobItensResponse
+{
+    [JsonPropertyName("items")] public IReadOnlyList<JobItemResponse>? Items { get; init; }
+    [JsonPropertyName("proximoCursor")] public string? ProximoCursor { get; init; }
+    [JsonPropertyName("temMais")] public bool? TemMais { get; init; }
+}
+
+public sealed record JobLinksResponse
+{
+    [JsonPropertyName("job")] public string? Job { get; init; }
+    [JsonPropertyName("itens")] public string? Itens { get; init; }
+    [JsonPropertyName("resultado")] public string? Resultado { get; init; }
+}
+
+public sealed record JobListResponse
+{
+    [JsonPropertyName("items")] public IReadOnlyList<JobResponse>? Items { get; init; }
+    [JsonPropertyName("proximoCursor")] public string? ProximoCursor { get; init; }
+    [JsonPropertyName("temMais")] public bool? TemMais { get; init; }
+}
+
+public sealed record JobResponse
+{
+    [JsonPropertyName("id")] public string? Id { get; init; }
+    [JsonPropertyName("tipo")] public string? Tipo { get; init; }
+    [JsonPropertyName("estado")] public string? Estado { get; init; }
+    [JsonPropertyName("ambiente")] public string? Ambiente { get; init; }
+    [JsonPropertyName("referencia")] public string? Referencia { get; init; }
+    [JsonPropertyName("itens")] public JobContagensResponse? Itens { get; init; }
+    [JsonPropertyName("creditosPorItem")] public int? CreditosPorItem { get; init; }
+    [JsonPropertyName("custoEstimado")] public int? CustoEstimado { get; init; }
+    [JsonPropertyName("custoRealizado")] public int? CustoRealizado { get; init; }
+    [JsonPropertyName("permitirParcial")] public bool? PermitirParcial { get; init; }
+    [JsonPropertyName("toleranceDays")] public int? ToleranceDays { get; init; }
+    [JsonPropertyName("motivoPausa")] public string? MotivoPausa { get; init; }
+    [JsonPropertyName("criadoEm")] public DateTimeOffset? CriadoEm { get; init; }
+    [JsonPropertyName("iniciadoEm")] public DateTimeOffset? IniciadoEm { get; init; }
+    [JsonPropertyName("pausadoEm")] public DateTimeOffset? PausadoEm { get; init; }
+    [JsonPropertyName("concluidoEm")] public DateTimeOffset? ConcluidoEm { get; init; }
+    [JsonPropertyName("resultadoExpiraEm")] public DateTimeOffset? ResultadoExpiraEm { get; init; }
+    [JsonPropertyName("resultadoExpirado")] public bool? ResultadoExpirado { get; init; }
+    [JsonPropertyName("links")] public JobLinksResponse? Links { get; init; }
+    [JsonPropertyName("versao")] public int? Versao { get; init; }
 }
 
 public sealed record LimitsInfo

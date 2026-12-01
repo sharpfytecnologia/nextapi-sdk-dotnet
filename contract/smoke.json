@@ -1,5 +1,5 @@
 {
-  "_doc": "Teste de fumaça contra a API publicada (sdks/smoke.sh). Só rotas já em produção. 'expect' lista os resultados aceitos: 'ok' ou a classe de erro do contrato. 'env' restringe o passo a sandbox ou production. 'badKey' troca a chave por uma inválida. Consome poucos créditos em produção (consulta, Simples e lote de 1 CNPJ).",
+  "_doc": "Teste de fumaça contra a API publicada (sdks/smoke.sh). Só rotas já em produção. 'expect' lista os resultados aceitos: 'ok' ou a classe de erro do contrato. 'env' restringe o passo a sandbox ou production. 'badKey' troca a chave por uma inválida. Consome poucos créditos em produção (consulta, Simples e lote de 1 CNPJ). Os passos de jobs (lotes assíncronos) só passam depois que a release que os liga estiver no ar; o lote assíncrono é criado só no sandbox (sem custo; 'conflict' se já houver um job em andamento).",
   "steps": [
     { "id": "creditos", "call": "creditos.consultar", "args": [], "expect": ["ok"] },
     { "id": "estados", "call": "estados.listar", "args": [], "expect": ["ok"] },
@@ -16,6 +16,8 @@
     { "id": "cnpj.ie", "call": "cnpj.obterInscricoesEstaduais", "args": ["00000000000191"], "expect": ["ok", "notFound"] },
     { "id": "cnpj.lote", "call": "cnpj.consultarLote", "args": [["00000000000191"]], "expect": ["ok"] },
     { "id": "cnpj.simplesLote", "call": "cnpj.obterSimplesLote", "args": [["00000000000191"]], "expect": ["ok"] },
+    { "id": "jobs.listar", "call": "jobs.listar", "args": [], "expect": ["ok"] },
+    { "id": "lote.assincrono", "env": "sandbox", "call": "cnpj.criarLote", "args": [["00000000000191", "123"], { "referencia": "smoke" }], "expect": ["ok", "conflict"] },
     { "id": "cnpj.alfanumerico", "call": "cnpj.consultar", "args": ["12.ABC.345/01DE-35"], "expect": ["notFound", "validation"] },
     { "id": "chave.invalida", "call": "creditos.consultar", "args": [], "badKey": true, "expect": ["authentication"] },
     { "id": "magico.404", "env": "sandbox", "call": "cnpj.consultar", "args": ["99999991000125"], "expect": ["notFound"] },

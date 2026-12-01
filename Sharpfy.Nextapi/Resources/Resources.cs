@@ -1,3 +1,5 @@
+using System.Net.Http.Headers;
+using System.Text;
 using Sharpfy.Nextapi.Models;
 using static Sharpfy.Nextapi.NextApiInput;
 
@@ -5,6 +7,8 @@ namespace Sharpfy.Nextapi.Resources;
 
 public abstract class ResourceBase(NextApiClient client)
 {
+    private protected Task<T> SendAsync<T>(NextApiRequest call, CancellationToken ct) => client.SendAsync<T>(call, ct);
+    private protected Task<Stream> SendStreamAsync(NextApiRequest call, CancellationToken ct) => client.SendStreamAsync(call, ct);
     protected Task<T> GetAsync<T>(string path, CancellationToken ct) => client.SendAsync<T>(HttpMethod.Get, path, null, ct);
     protected Task<T> PostAsync<T>(string path, object body, CancellationToken ct) => client.SendAsync<T>(HttpMethod.Post, path, body, ct);
     protected Task DeleteAsync(string path, CancellationToken ct) => client.SendAsync<object?>(HttpMethod.Delete, path, null, ct);
@@ -47,6 +51,135 @@ public sealed class CnpjResource(NextApiClient client) : ResourceBase(client)
     /// <summary>Simples Nacional de até 100 CNPJs numa chamada. Nunca repetida automaticamente.</summary>
     public Task<IReadOnlyList<CnpjSimplesResponse>> ObterSimplesLoteAsync(IEnumerable<string> cnpjs, CancellationToken cancellationToken = default) =>
         PostAsync<IReadOnlyList<CnpjSimplesResponse>>("/v1/cnpj/batch/simples", new { cnpjs = Batch(cnpjs) }, cancellationToken);
+
+    private const string Lotes = "/v1/cnpj/lotes";
+    private const string LotesTempoReal = "/v1/cnpj/lotes/tempo-real";
+
+    /// <summary>
+    /// Lote assíncrono na base local: até 10.000 CNPJs, processados em segundo plano. Responde na hora com o job
+    /// (<c>Estado = "recebido"</c>); acompanhe com <c>Jobs.ObterAsync</c>/<c>Jobs.AguardarAsync</c> ou pelo webhook
+    /// <c>job.*</c>. 1 crédito por CNPJ encontrado. CNPJ inválido vira item <c>invalido</c>, sem derrubar o job. Só é
+    /// repetido sozinho com Idempotency-Key.
+    /// </summary>
+    public Task<JobResponse> CriarLoteAsync(IEnumerable<string> cnpjs, CriarLoteOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        CriarAsync(Lotes, Json(AsyncBatch(cnpjs), opcoes, null), opcoes, cancellationToken);
+
+    /// <summary>
+    /// Lote assíncrono em tempo real: cada CNPJ é a consulta em tempo real (até 500 por job), ao preço dela. Com
+    /// <c>ToleranceDays</c>, dado local mais novo que isso sai da base, a 1 crédito.
+    /// </summary>
+    public Task<JobResponse> CriarLoteTempoRealAsync(IEnumerable<string> cnpjs, CriarLoteTempoRealOpcoes? opcoes = null,
+        CancellationToken cancellationToken = default) =>
+        CriarAsync(LotesTempoReal, Json(AsyncBatch(cnpjs), opcoes, opcoes?.ToleranceDays), opcoes, cancellationToken);
+
+    /// <summary>Como <see cref="CriarLoteAsync"/>, com os CNPJs num CSV de uma coluna (cabeçalho opcional, até 5 MB), enviado em multipart.</summary>
+    /// <param name="csv">Conteúdo do CSV (não o caminho: para um arquivo, use a sobrecarga com <see cref="Stream"/>).</param>
+    public Task<JobResponse> CriarLoteCsvAsync(string csv, CriarLoteOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        CriarLoteCsvAsync(Encoding.UTF8.GetBytes(csv ?? ""), opcoes, cancellationToken);
+
+    /// <inheritdoc cref="CriarLoteCsvAsync(string, CriarLoteOpcoes?, CancellationToken)"/>
+    public Task<JobResponse> CriarLoteCsvAsync(byte[] csv, CriarLoteOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        CriarAsync(Lotes, Csv(csv, opcoes, null), opcoes, cancellationToken);
+
+    /// <summary>Como <see cref="CriarLoteAsync"/>, com o CSV lido de um stream (ex.: <c>File.OpenRead("cnpjs.csv")</c>).</summary>
+    public async Task<JobResponse> CriarLoteCsvAsync(Stream csv, CriarLoteOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        await CriarLoteCsvAsync(await ReadAllAsync(csv, cancellationToken).ConfigureAwait(false), opcoes, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Como <see cref="CriarLoteTempoRealAsync"/>, com os CNPJs num CSV de uma coluna, enviado em multipart.</summary>
+    /// <param name="csv">Conteúdo do CSV (não o caminho: para um arquivo, use a sobrecarga com <see cref="Stream"/>).</param>
+    public Task<JobResponse> CriarLoteTempoRealCsvAsync(string csv, CriarLoteTempoRealOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        CriarLoteTempoRealCsvAsync(Encoding.UTF8.GetBytes(csv ?? ""), opcoes, cancellationToken);
+
+    /// <inheritdoc cref="CriarLoteTempoRealCsvAsync(string, CriarLoteTempoRealOpcoes?, CancellationToken)"/>
+    public Task<JobResponse> CriarLoteTempoRealCsvAsync(byte[] csv, CriarLoteTempoRealOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        CriarAsync(LotesTempoReal, Csv(csv, opcoes, opcoes?.ToleranceDays), opcoes, cancellationToken);
+
+    /// <summary>Como <see cref="CriarLoteTempoRealAsync"/>, com o CSV lido de um stream.</summary>
+    public async Task<JobResponse> CriarLoteTempoRealCsvAsync(Stream csv, CriarLoteTempoRealOpcoes? opcoes = null, CancellationToken cancellationToken = default) =>
+        await CriarLoteTempoRealCsvAsync(await ReadAllAsync(csv, cancellationToken).ConfigureAwait(false), opcoes, cancellationToken).ConfigureAwait(false);
+
+    private Task<JobResponse> CriarAsync(string path, NextApiRequest call, CriarLoteOpcoes? opcoes, CancellationToken ct)
+    {
+        var key = opcoes?.IdempotencyKey ?? (opcoes?.GerarIdempotencyKey == true ? NovaIdempotencyKey() : null);
+        return SendAsync<JobResponse>(call with { Path = path, IdempotencyKey = key, Retry = key is not null }, ct);
+    }
+
+    private static NextApiRequest Json(List<string> cnpjs, CriarLoteOpcoes? opcoes, int? toleranceDays)
+    {
+        var body = new Dictionary<string, object> { ["cnpjs"] = cnpjs };
+        if (opcoes?.Referencia is { } referencia) body["referencia"] = referencia;
+        if (opcoes?.PermitirParcial is { } parcial) body["permitirParcial"] = parcial;
+        if (toleranceDays is { } dias) body["toleranceDays"] = dias;
+        return new NextApiRequest(HttpMethod.Post, "") { Body = body };
+    }
+
+    private static NextApiRequest Csv(byte[] csv, CriarLoteOpcoes? opcoes, int? toleranceDays)
+    {
+        ArgumentNullException.ThrowIfNull(csv);
+        // O conteúdo é descartado com a requisição: cada tentativa monta o seu.
+        return new NextApiRequest(HttpMethod.Post, "")
+        {
+            Form = () =>
+            {
+                var boundary = "nextapi-" + Guid.NewGuid().ToString("N");
+                var form = new MultipartFormDataContent(boundary);
+                // Sem aspas no boundary, como os outros clientes HTTP mandam.
+                form.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/form-data; boundary={boundary}");
+                var file = new ByteArrayContent(csv);
+                file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "\"arquivo\"", FileName = "\"cnpjs.csv\"" };
+                file.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
+                form.Add(file);
+                if (opcoes?.Referencia is { } referencia) form.Add(Field("referencia", referencia));
+                if (opcoes?.PermitirParcial is { } parcial) form.Add(Field("permitirParcial", parcial ? "true" : "false"));
+                if (toleranceDays is { } dias) form.Add(Field("toleranceDays", dias.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                return form;
+            },
+        };
+    }
+
+    private static ByteArrayContent Field(string name, string value)
+    {
+        var part = new ByteArrayContent(Encoding.UTF8.GetBytes(value));
+        part.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = $"\"{name}\"" };
+        return part;
+    }
+
+    private static async Task<byte[]> ReadAllAsync(Stream stream, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, ct).ConfigureAwait(false);
+        return buffer.ToArray();
+    }
+}
+
+/// <summary>Opções da criação de lote assíncrono. Só vai na requisição o que foi informado.</summary>
+public record CriarLoteOpcoes
+{
+    /// <summary>Texto livre seu (até 100 caracteres), devolvido no job e nos webhooks: o id do pedido, da planilha...</summary>
+    public string? Referencia { get; init; }
+
+    /// <summary>
+    /// Roda até onde o saldo der, em vez de recusar o lote (402, erro 1031) quando o saldo não cobre a estimativa. Se o
+    /// saldo acabar no meio, o job pausa (<c>pausado_saldo</c>) e retoma sozinho quando houver crédito.
+    /// </summary>
+    public bool? PermitirParcial { get; init; }
+
+    /// <summary>
+    /// Idempotency-Key: repetir a criação com a mesma chave em 24 horas devolve o mesmo job, sem cobrar de novo. Com ela
+    /// (ou com <see cref="GerarIdempotencyKey"/>), o SDK também repete a criação sozinho em falha transitória; sem ela, nunca.
+    /// </summary>
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>Gera uma Idempotency-Key nova (UUID) para esta chamada, usada em todas as tentativas.</summary>
+    public bool GerarIdempotencyKey { get; init; }
+}
+
+/// <summary>Opções do lote assíncrono em tempo real.</summary>
+public sealed record CriarLoteTempoRealOpcoes : CriarLoteOpcoes
+{
+    /// <summary>Dado local mais novo que isso (0 a 45 dias) sai da base, a 1 crédito; o resto vai em tempo real. Padrão 0.</summary>
+    public int? ToleranceDays { get; init; }
 }
 
 public sealed class SociosResource(NextApiClient client) : ResourceBase(client)

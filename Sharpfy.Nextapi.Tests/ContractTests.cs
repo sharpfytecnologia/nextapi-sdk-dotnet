@@ -22,6 +22,13 @@ public class ContractTests
         }
     }
 
+    /// <summary>Respostas em sequência, uma por requisição.</summary>
+    private static Func<HttpResponseMessage> Seq(params Func<HttpResponseMessage>[] items)
+    {
+        var queue = new Queue<Func<HttpResponseMessage>>(items);
+        return () => queue.Count > 0 ? queue.Dequeue()() : throw new InvalidOperationException("requisição a mais");
+    }
+
     private static HttpResponseMessage Json(string body, int status = 200, Dictionary<string, string>? headers = null)
     {
         var r = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
@@ -41,51 +48,84 @@ public class ContractTests
         o.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => x.GetString()!).ToList() : null;
     private static DateOnly? Date(JsonElement o, string n) => S(o, n) is { } s ? DateOnly.Parse(s) : null;
 
+    private static CriarLoteOpcoes LoteOpcoes(JsonElement o) => new()
+    {
+        Referencia = S(o, "referencia"), PermitirParcial = B(o, "permitirParcial"),
+        IdempotencyKey = S(o, "idempotencyKey"), GerarIdempotencyKey = B(o, "gerarIdempotencyKey") == true,
+    };
+
+    private static CriarLoteTempoRealOpcoes LoteTempoRealOpcoes(JsonElement o) => new()
+    {
+        Referencia = S(o, "referencia"), PermitirParcial = B(o, "permitirParcial"),
+        IdempotencyKey = S(o, "idempotencyKey"), GerarIdempotencyKey = B(o, "gerarIdempotencyKey") == true,
+        ToleranceDays = I(o, "toleranceDays"),
+    };
+
+    private static async Task<object?> R<T>(Task<T> task) => await task;
+    private static async Task<object?> R(Task task)
+    {
+        await task;
+        return null;
+    }
+
     /// <summary>Traduz a chamada canônica (camelCase, argumentos em JSON) para a API do SDK .NET.</summary>
-    private static Task Invoke(NextApiClient api, string call, JsonElement args)
+    private static Task<object?> Invoke(NextApiClient api, string call, JsonElement args)
     {
         var a = args.EnumerateArray().ToArray();
-        JsonElement o = a.Length > 0 && a[^1].ValueKind == JsonValueKind.Object ? a[^1] : JsonDocument.Parse("{}").RootElement;
+        static bool IsRepeat(JsonElement x) => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("$repeat", out _);
+        JsonElement o = a.Length > 0 && a[^1].ValueKind == JsonValueKind.Object && !IsRepeat(a[^1]) ? a[^1] : JsonDocument.Parse("{}").RootElement;
         string Str(int i) => a[i].GetString()!;
-        IEnumerable<string> List(int i) => a[i].EnumerateArray().Select(x => x.GetString()!);
+        // {"$repeat": x, "count": n} vira uma lista com n cópias de x.
+        IEnumerable<string> List(int i) => IsRepeat(a[i])
+            ? Enumerable.Repeat(a[i].GetProperty("$repeat").GetString()!, a[i].GetProperty("count").GetInt32())
+            : a[i].EnumerateArray().Select(x => x.GetString()!);
         return call switch
         {
-            "cnpj.consultar" => api.Cnpj.ConsultarAsync(Str(0), I(o, "toleranceDays")),
-            "cnpj.consultarAoVivo" => api.Cnpj.ConsultarAoVivoAsync(Str(0)),
-            "cnpj.obterSimples" => api.Cnpj.ObterSimplesAsync(Str(0), I(o, "toleranceDays")),
-            "cnpj.obterInscricoesEstaduais" => api.Cnpj.ObterInscricoesEstaduaisAsync(Str(0)),
-            "cnpj.obterConformidade" => api.Cnpj.ObterConformidadeAsync(Str(0)),
-            "cnpj.obterRelacionamentos" => api.Cnpj.ObterRelacionamentosAsync(Str(0), I(o, "page"), I(o, "pageSize"), B(o, "incluirInativas")),
-            "cnpj.consultarLote" => api.Cnpj.ConsultarLoteAsync(List(0)),
-            "cnpj.obterSimplesLote" => api.Cnpj.ObterSimplesLoteAsync(List(0)),
-            "socios.listarEmpresas" => api.Socios.ListarEmpresasAsync(Str(0), I(o, "page"), I(o, "pageSize"), B(o, "incluirInativas")),
-            "ceps.consultar" => api.Ceps.ConsultarAsync(Str(0)),
-            "ceps.buscar" => api.Ceps.BuscarAsync(new CepFiltro
+            "cnpj.consultar" => R(api.Cnpj.ConsultarAsync(Str(0), I(o, "toleranceDays"))),
+            "cnpj.consultarAoVivo" => R(api.Cnpj.ConsultarAoVivoAsync(Str(0))),
+            "cnpj.obterSimples" => R(api.Cnpj.ObterSimplesAsync(Str(0), I(o, "toleranceDays"))),
+            "cnpj.obterInscricoesEstaduais" => R(api.Cnpj.ObterInscricoesEstaduaisAsync(Str(0))),
+            "cnpj.obterConformidade" => R(api.Cnpj.ObterConformidadeAsync(Str(0))),
+            "cnpj.obterRelacionamentos" => R(api.Cnpj.ObterRelacionamentosAsync(Str(0), I(o, "page"), I(o, "pageSize"), B(o, "incluirInativas"))),
+            "cnpj.consultarLote" => R(api.Cnpj.ConsultarLoteAsync(List(0))),
+            "cnpj.obterSimplesLote" => R(api.Cnpj.ObterSimplesLoteAsync(List(0))),
+            "socios.listarEmpresas" => R(api.Socios.ListarEmpresasAsync(Str(0), I(o, "page"), I(o, "pageSize"), B(o, "incluirInativas"))),
+            "ceps.consultar" => R(api.Ceps.ConsultarAsync(Str(0))),
+            "ceps.buscar" => R(api.Ceps.BuscarAsync(new CepFiltro
             {
                 Uf = S(o, "uf"), IdMunicipio = I(o, "idMunicipio"), NomeMunicipio = S(o, "nomeMunicipio"),
                 Logradouro = S(o, "logradouro"), Q = S(o, "q"), Page = I(o, "page"), PageSize = I(o, "pageSize"),
-            }),
-            "ceps.buscarProximos" => api.Ceps.BuscarProximosAsync(D(o, "latitude"), D(o, "longitude"), D(o, "raioMetro"), I(o, "page"), I(o, "pageSize")),
-            "ceps.buscarProximosDoCep" => api.Ceps.BuscarProximosDoCepAsync(Str(0), D(o, "raioMetro"), I(o, "page"), I(o, "pageSize")),
-            "empresas.pesquisar" => api.Empresas.PesquisarAsync(new EmpresaFiltro
+            })),
+            "ceps.buscarProximos" => R(api.Ceps.BuscarProximosAsync(D(o, "latitude"), D(o, "longitude"), D(o, "raioMetro"), I(o, "page"), I(o, "pageSize"))),
+            "ceps.buscarProximosDoCep" => R(api.Ceps.BuscarProximosDoCepAsync(Str(0), D(o, "raioMetro"), I(o, "page"), I(o, "pageSize"))),
+            "empresas.pesquisar" => R(api.Empresas.PesquisarAsync(new EmpresaFiltro
             {
                 Q = S(o, "q"), Uf = S(o, "uf"), CodigoMunicipio = S(o, "codigoMunicipio"), CnpjRaiz = S(o, "cnpjRaiz"),
                 Cnpj = S(o, "cnpj"), DataAberturaInicio = Date(o, "dataAberturaInicio"), DataAberturaFim = Date(o, "dataAberturaFim"),
                 CodigoSituacaoCadastral = S(o, "codigoSituacaoCadastral"), Ceps = S(o, "ceps"), Cnaes = S(o, "cnaes"),
                 Page = I(o, "page"), PageSize = I(o, "pageSize"),
-            }),
-            "cnaes.listar" => api.Cnaes.ListarAsync(I(o, "page"), I(o, "pageSize")),
-            "estados.listar" => api.Estados.ListarAsync(I(o, "page"), I(o, "pageSize")),
-            "municipios.listar" => api.Municipios.ListarAsync(S(o, "uf"), I(o, "page"), I(o, "pageSize")),
-            "municipios.obterPorId" => api.Municipios.ObterPorIdAsync(a[0].GetInt32()),
-            "mercado.obterCnae" => api.Mercado.ObterCnaeAsync(Str(0), S(o, "uf"), I(o, "meses")),
-            "mercado.obterMunicipio" => api.Mercado.ObterMunicipioAsync(a[0].GetInt32()),
-            "mercado.obterIndicador" => api.Mercado.ObterIndicadorAsync(Str(0), S(o, "inicio"), S(o, "fim")),
-            "creditos.consultar" => api.Creditos.ConsultarAsync(),
-            "monitoramentos.incluir" => api.Monitoramentos.IncluirAsync(List(0), Strs(o, "eventos"), S(o, "cadencia"), Strs(o, "canais")),
-            "monitoramentos.listar" => api.Monitoramentos.ListarAsync(I(o, "page"), I(o, "pageSize")),
-            "monitoramentos.remover" => api.Monitoramentos.RemoverAsync(Str(0)),
-            "monitoramentos.listarEventos" => api.Monitoramentos.ListarEventosAsync(S(o, "cursor"), S(o, "tipo"), S(o, "desde"), I(o, "limite")),
+            })),
+            "cnaes.listar" => R(api.Cnaes.ListarAsync(I(o, "page"), I(o, "pageSize"))),
+            "estados.listar" => R(api.Estados.ListarAsync(I(o, "page"), I(o, "pageSize"))),
+            "municipios.listar" => R(api.Municipios.ListarAsync(S(o, "uf"), I(o, "page"), I(o, "pageSize"))),
+            "municipios.obterPorId" => R(api.Municipios.ObterPorIdAsync(a[0].GetInt32())),
+            "mercado.obterCnae" => R(api.Mercado.ObterCnaeAsync(Str(0), S(o, "uf"), I(o, "meses"))),
+            "mercado.obterMunicipio" => R(api.Mercado.ObterMunicipioAsync(a[0].GetInt32())),
+            "mercado.obterIndicador" => R(api.Mercado.ObterIndicadorAsync(Str(0), S(o, "inicio"), S(o, "fim"))),
+            "creditos.consultar" => R(api.Creditos.ConsultarAsync()),
+            "monitoramentos.incluir" => R(api.Monitoramentos.IncluirAsync(List(0), Strs(o, "eventos"), S(o, "cadencia"), Strs(o, "canais"))),
+            "monitoramentos.listar" => R(api.Monitoramentos.ListarAsync(I(o, "page"), I(o, "pageSize"))),
+            "monitoramentos.remover" => R(api.Monitoramentos.RemoverAsync(Str(0))),
+            "monitoramentos.listarEventos" => R(api.Monitoramentos.ListarEventosAsync(S(o, "cursor"), S(o, "tipo"), S(o, "desde"), I(o, "limite"))),
+            "cnpj.criarLote" => R(api.Cnpj.CriarLoteAsync(List(0), LoteOpcoes(o))),
+            "cnpj.criarLoteTempoReal" => R(api.Cnpj.CriarLoteTempoRealAsync(List(0), LoteTempoRealOpcoes(o))),
+            "cnpj.criarLoteCsv" => R(api.Cnpj.CriarLoteCsvAsync(Str(0), LoteOpcoes(o))),
+            "cnpj.criarLoteTempoRealCsv" => R(api.Cnpj.CriarLoteTempoRealCsvAsync(Str(0), LoteTempoRealOpcoes(o))),
+            "jobs.listar" => R(api.Jobs.ListarAsync(S(o, "estado"), S(o, "tipo"), S(o, "cursor"), I(o, "limite"))),
+            "jobs.obter" => R(api.Jobs.ObterAsync(Str(0))),
+            "jobs.listarItens" => R(api.Jobs.ListarItensAsync(Str(0), S(o, "cursor"), S(o, "situacao"), I(o, "limite"))),
+            "jobs.baixarResultado" => R(api.Jobs.BaixarResultadoAsync(Str(0), S(o, "formato"))),
+            "jobs.cancelar" => R(api.Jobs.CancelarAsync(Str(0))),
             _ => throw new InvalidOperationException($"SDK sem {call}"),
         };
     }
@@ -98,10 +138,16 @@ public class ContractTests
     public async Task Caso(string id, string raw)
     {
         var c = JsonDocument.Parse(raw).RootElement;
+        var responseText = S(c, "responseText");
         var fake = new Fake(() => I(c, "status") == 204
             ? new HttpResponseMessage(HttpStatusCode.NoContent)
-            : Json(c.GetProperty("response").GetRawText()));
-        await Invoke(Client(fake), S(c, "call") ?? id, c.GetProperty("args"));
+            : responseText is not null
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(responseText, System.Text.Encoding.UTF8, S(c, "responseContentType")!.Split(';')[0]),
+                }
+                : Json(c.GetProperty("response").GetRawText(), I(c, "status") ?? 200));
+        var result = await Invoke(Client(fake), S(c, "call") ?? id, c.GetProperty("args"));
 
         var (request, body) = Assert.Single(fake.Seen);
         Assert.Equal(S(c, "method"), request.Method.Method);
@@ -114,12 +160,35 @@ public class ContractTests
         Assert.Matches(@"^nextapi-dotnet/\d+\.\d+\.\d+ dotnet/", string.Join(" ", request.Headers.UserAgent));
         Assert.Matches(S(Contract.GetProperty("headers"), "client")!, Assert.Single(request.Headers.GetValues("X-NextApi-Client")));
         Assert.Matches(S(Contract.GetProperty("headers"), "info")!, Assert.Single(request.Headers.GetValues("X-NextApi-Client-Info")));
-        if (c.TryGetProperty("body", out var expectedBody))
+        var requestHeaders = c.TryGetProperty("requestHeaders", out var rh) ? rh.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()) : [];
+        foreach (var (name, value) in requestHeaders) Assert.Equal(value, Assert.Single(request.Headers.GetValues(name)));
+        if (!requestHeaders.ContainsKey("Idempotency-Key")) Assert.False(request.Headers.Contains("Idempotency-Key"));
+
+        if (c.TryGetProperty("multipart", out var multipart))
+        {
+            var contentType = request.Content!.Headers.ContentType!.ToString();
+            Assert.Matches("^multipart/form-data; boundary=[^\"]", contentType);
+            Assert.Matches("name=\"arquivo\"; filename=\"[^\"]+\"", body);
+            Assert.Contains(S(multipart, "arquivo")!, body);
+            var fields = multipart.TryGetProperty("fields", out var f) ? f.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()) : [];
+            foreach (var (name, value) in fields) Assert.Contains($"name=\"{name}\"\r\n\r\n{value}\r\n", body);
+            foreach (var name in new[] { "referencia", "permitirParcial", "toleranceDays" })
+                if (!fields.ContainsKey(name)) Assert.DoesNotContain($"name=\"{name}\"", body);
+        }
+        else if (c.TryGetProperty("body", out var expectedBody))
         {
             Assert.Equal("application/json", request.Content!.Headers.ContentType!.MediaType);
             Assert.Equal(JsonSerializer.Serialize(expectedBody), JsonSerializer.Serialize(JsonDocument.Parse(body!).RootElement));
         }
         else Assert.Null(body);
+
+        if (responseText is not null)
+        {
+            await using var stream = Assert.IsAssignableFrom<Stream>(result);
+            using var reader = new StreamReader(stream);
+            Assert.Equal(responseText, await reader.ReadToEndAsync());
+        }
+        else if (I(c, "status") != 204) Assert.NotNull(result);
     }
 
     [Fact]
@@ -162,6 +231,8 @@ public class ContractTests
     private static readonly Dictionary<string, Type> Classes = new()
     {
         ["authentication"] = typeof(NextApiAuthenticationException),
+        ["accountSuspended"] = typeof(NextApiAccountSuspendedException),
+        ["conflict"] = typeof(NextApiConflictException),
         ["insufficientCredits"] = typeof(NextApiInsufficientCreditsException),
         ["paidPlanRequired"] = typeof(NextApiPaidPlanRequiredException),
         ["notFound"] = typeof(NextApiNotFoundException),
@@ -176,9 +247,15 @@ public class ContractTests
         _ = name;
         var c = JsonDocument.Parse(raw).RootElement;
         var body = c.GetProperty("body");
-        var fake = new Fake(() => Json(body.GetRawText(), I(c, "status")!.Value, new() { ["x-request-id"] = "req-1", ["Retry-After"] = "0" }));
+        var headers = c.TryGetProperty("headers", out var h)
+            ? h.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!)
+            : new() { ["x-request-id"] = "req-1", ["Retry-After"] = "0" };
+        var fake = new Fake(() => Json(body.GetRawText(), I(c, "status")!.Value, headers));
         var error = await Assert.ThrowsAnyAsync<NextApiException>(() => Client(fake).Cnpj.ConsultarAsync("11222333000181"));
         Assert.IsType(Classes[S(c, "error")!], error);
+        if (S(c, "error") == "accountSuspended") Assert.IsAssignableFrom<NextApiAuthenticationException>(error); // continua de autenticação
+        Assert.Equal(S(c, "actionUrl"), error.ActionUrl);
+        if (I(c, "retryAfterSeconds") is { } seconds) Assert.Equal(TimeSpan.FromSeconds(seconds), error.RetryAfter);
         Assert.Equal(I(c, "status"), error.Status);
         Assert.Equal(I(body, "code"), error.Code);
         Assert.Equal(S(body, "message"), error.Message);
@@ -202,6 +279,167 @@ public class ContractTests
         var fake = new Fake(() => Json("""{"code":1014,"message":"x"}""", 503, new() { ["Retry-After"] = "0" }));
         await Assert.ThrowsAsync<NextApiServerException>(() => Client(fake).Cnpj.ConsultarLoteAsync(["11222333000181"]));
         Assert.Single(fake.Seen);
+    }
+
+    private const string UuidV4 = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
+    [Fact]
+    public async Task LoteAssincronoComIdempotencyKeyERepetidoComAMesmaChave()
+    {
+        var id = S(Contract.GetProperty("wait"), "id")!;
+        var fake = new Fake(Seq(() => Json("""{"code":1014,"message":"x"}""", 503, new() { ["Retry-After"] = "0" }),
+            () => Json($$"""{"id":"{{id}}","estado":"recebido"}""", 202)));
+        var job = await Client(fake).Cnpj.CriarLoteAsync(["11222333000181"], new CriarLoteOpcoes { GerarIdempotencyKey = true });
+        Assert.Equal(id, job.Id);
+        Assert.Equal(2, fake.Seen.Count);
+        var keys = fake.Seen.Select(x => Assert.Single(x.Request.Headers.GetValues("Idempotency-Key"))).ToList();
+        Assert.Matches(UuidV4, keys[0]);
+        Assert.Equal(keys[0], keys[1]);
+        Assert.Equal(fake.Seen[0].Body, fake.Seen[1].Body);
+    }
+
+    [Fact]
+    public async Task LoteCsvComIdempotencyKeyRemontaOCorpoNaNovaTentativa()
+    {
+        var fake = new Fake(Seq(() => Json("{}", 503, new() { ["Retry-After"] = "0" }), () => Json("{}", 202)));
+        await Client(fake).Cnpj.CriarLoteCsvAsync(new MemoryStream("cnpj\n11222333000181\n"u8.ToArray()), new CriarLoteOpcoes { IdempotencyKey = "k1" });
+        Assert.Equal(2, fake.Seen.Count);
+        Assert.All(fake.Seen, x => Assert.Contains("11222333000181", x.Body));
+    }
+
+    [Fact]
+    public async Task LoteAssincronoSemIdempotencyKeyNuncaERepetido()
+    {
+        var fake = new Fake(() => Json("""{"code":1014,"message":"x"}""", 503, new() { ["Retry-After"] = "0" }));
+        await Assert.ThrowsAsync<NextApiServerException>(() => Client(fake).Cnpj.CriarLoteAsync(["11222333000181"]));
+        Assert.Single(fake.Seen);
+        Assert.False(fake.Seen[0].Request.Headers.Contains("Idempotency-Key"));
+    }
+
+    [Fact]
+    public async Task CancelamentoDeJobNuncaERepetido()
+    {
+        var fake = new Fake(() => Json("{}", 503, new() { ["Retry-After"] = "0" }));
+        await Assert.ThrowsAsync<NextApiServerException>(() => Client(fake).Jobs.CancelarAsync(S(Contract.GetProperty("wait"), "id")!));
+        Assert.Single(fake.Seen);
+    }
+
+    private static RateLimitInfo? Expected(JsonElement o) =>
+        new(I(o, "limit")!.Value, I(o, "remaining")!.Value, I(o, "reset")!.Value, NullableInt(o, "limitDay"), NullableInt(o, "remainingDay"));
+
+    private static int? NullableInt(JsonElement o, string n) => o.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+
+    [Fact]
+    public async Task RateLimitDaUltimaRespostaNoClienteENoErro()
+    {
+        var rl = Contract.GetProperty("rateLimit");
+        Dictionary<string, string> H(string n) => rl.GetProperty(n).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
+        var fake = new Fake(Seq(() => Json("{}", 200, H("headers")), () => Json("{}", 200, H("productionHeaders")),
+            () => Json("""{"code":1000,"message":"x"}""", 404, H("headers"))));
+        var api = Client(fake);
+        Assert.Null(api.RateLimit);
+        await api.Creditos.ConsultarAsync();
+        Assert.Equal(Expected(rl.GetProperty("expected")), api.RateLimit);
+        await api.Creditos.ConsultarAsync();
+        Assert.Equal(Expected(rl.GetProperty("productionExpected")), api.RateLimit);
+        Assert.Null(api.RateLimit!.LimitDay);
+        var error = await Assert.ThrowsAsync<NextApiNotFoundException>(() => api.Creditos.ConsultarAsync());
+        Assert.Equal(Expected(rl.GetProperty("expected")), error.RateLimit);
+        Assert.Equal(Expected(rl.GetProperty("expected")), api.RateLimit);
+    }
+
+    [Fact]
+    public async Task RateLimitIgnoraValorInvalidoESemLimitENulo()
+    {
+        var fake = new Fake(Seq(() => Json("{}", 200, new() { ["x-ratelimit-limit"] = "60", ["X-RateLimit-Remaining"] = "-1", ["X-RateLimit-Reset"] = "1.5" }),
+            () => Json("{}", 200, new() { ["X-RateLimit-Remaining"] = "5" })));
+        var api = Client(fake);
+        await api.Creditos.ConsultarAsync();
+        Assert.Equal(new RateLimitInfo(60, 0, 0), api.RateLimit);
+        await api.Creditos.ConsultarAsync();
+        Assert.Equal(new RateLimitInfo(60, 0, 0), api.RateLimit); // resposta sem X-RateLimit-Limit não apaga a anterior
+    }
+
+    [Fact]
+    public async Task IterarItensSegueOCursor()
+    {
+        var pg = Contract.GetProperty("pagination");
+        Assert.Equal("jobs.iterarItens", S(pg, "call"));
+        var pages = pg.GetProperty("pages").EnumerateArray().ToList();
+        var fake = new Fake(Seq(pages.Select(p => (Func<HttpResponseMessage>)(() => Json(p.GetProperty("response").GetRawText()))).ToArray()));
+        var args = pg.GetProperty("args");
+        var o = args[1];
+        var positions = new List<int>();
+        await foreach (var item in Client(fake).Jobs.IterarItensAsync(args[0].GetString()!, S(o, "situacao"), I(o, "limite")))
+            positions.Add(item.Posicao!.Value);
+        Assert.Equal(pg.GetProperty("positions").EnumerateArray().Select(x => x.GetInt32()), positions);
+        Assert.Equal(pages.Count, fake.Seen.Count);
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var expected = pages[i].GetProperty("query").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString());
+            var actual = System.Web.HttpUtility.ParseQueryString(fake.Seen[i].Request.RequestUri!.Query);
+            Assert.Equal(expected.OrderBy(x => x.Key), actual.AllKeys.Select(k => new KeyValuePair<string, string?>(k!, actual[k])).OrderBy(x => x.Key));
+        }
+    }
+
+    [Fact]
+    public void IterarItensValidaOIdNaChamada() =>
+        Assert.Throws<NextApiValidationException>(() => Client(new Fake(() => Json("{}"))).Jobs.IterarItensAsync("../x"));
+
+    [Fact]
+    public async Task AguardarConsultaAteUmEstadoFinal()
+    {
+        var w = Contract.GetProperty("wait");
+        var id = S(w, "id")!;
+        var sequence = w.GetProperty("sequence").EnumerateArray().Select(x => x.GetString()!).ToList();
+        var fake = new Fake(Seq(sequence.Select(e => (Func<HttpResponseMessage>)(() => Json($$"""{"id":"{{id}}","estado":"{{e}}"}"""))).ToArray()));
+        var estados = new List<string>();
+        var job = await Client(fake).Jobs.AguardarAsync(id, new AguardarJobOpcoes
+        {
+            Intervalo = TimeSpan.FromMilliseconds(1),
+            AoAtualizar = j => estados.Add(j.Estado!),
+        });
+        Assert.Equal(sequence[^1], job.Estado);
+        Assert.Contains(job.Estado, w.GetProperty("final").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(sequence, estados);
+        Assert.Equal(sequence.Count, fake.Seen.Count);
+        Assert.All(fake.Seen, x => Assert.Equal($"/v1/jobs/{id}", x.Request.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task AguardarComTempoEsgotadoLancaTimeout()
+    {
+        var id = S(Contract.GetProperty("wait"), "id")!;
+        var fake = new Fake(() => Json($$"""{"id":"{{id}}","estado":"processando"}"""));
+        var error = await Assert.ThrowsAsync<NextApiTimeoutException>(() => Client(fake).Jobs.AguardarAsync(id, new AguardarJobOpcoes
+        {
+            Intervalo = TimeSpan.FromMilliseconds(1),
+            Timeout = TimeSpan.FromMilliseconds(50),
+        }));
+        Assert.Equal(0, error.Status);
+        Assert.Contains(id, error.Message);
+        Assert.Contains("processando", error.Message);
+        Assert.Equal("processando", error.Job!.Estado);
+    }
+
+    public static IEnumerable<object[]> WebhookVectors() =>
+        Contract.GetProperty("webhooks").GetProperty("vectors").EnumerateArray().Select(v => new object[] { S(v, "id")!, v.GetRawText() });
+
+    [Theory, MemberData(nameof(WebhookVectors))]
+    public void WebhookAssinatura(string id, string raw)
+    {
+        _ = id;
+        var v = JsonDocument.Parse(raw).RootElement;
+        var wh = Contract.GetProperty("webhooks");
+        var corpo = S(wh, "body")!;
+        var segredo = S(wh, "secret")!;
+        var agora = DateTimeOffset.FromUnixTimeSeconds(v.GetProperty("now").GetInt64());
+        var tolerancia = I(v, "tolerance") ?? 300;
+        var valid = B(v, "valid")!.Value;
+        Assert.Equal(NextApiWebhooks.SignatureHeader, S(wh, "header"));
+        Assert.Equal(valid, NextApiWebhooks.VerificarAssinatura(corpo, S(v, "header"), segredo, tolerancia, agora));
+        Assert.Equal(valid, NextApiWebhooks.VerificarAssinatura(System.Text.Encoding.UTF8.GetBytes(corpo), S(v, "header"), ["outro", segredo], tolerancia, agora));
+        if (I(v, "tolerance") is null) Assert.Equal(valid, NextApiWebhooks.VerificarAssinatura(corpo, S(v, "header"), segredo, agora: agora));
     }
 
     private sealed class Failing : HttpMessageHandler

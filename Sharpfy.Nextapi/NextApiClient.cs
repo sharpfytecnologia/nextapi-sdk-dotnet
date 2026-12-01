@@ -21,6 +21,8 @@ public sealed class NextApiClient : IDisposable
         typeof(NextApiClient).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     private static readonly HashSet<int> Retryable = [429, 502, 503, 504];
+    /// <summary>Maior espera de <c>Retry-After</c> que o SDK aceita para repetir sozinho. Acima disso, o erro sobe.</summary>
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(60);
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly HttpClient _http;
@@ -31,6 +33,7 @@ public sealed class NextApiClient : IDisposable
     private readonly int _maxRetries;
     private readonly string _userAgent;
     private readonly string _clientInfo;
+    private RateLimitInfo? _rateLimit;
 
     /// <param name="options">Configuração; nulo usa os padrões e <c>NEXTAPI_KEY</c>.</param>
     /// <param name="httpClient">
@@ -78,6 +81,7 @@ public sealed class NextApiClient : IDisposable
         Mercado = new MercadoResource(this);
         Creditos = new CreditosResource(this);
         Monitoramentos = new MonitoramentosResource(this);
+        Jobs = new JobsResource(this);
     }
 
     public CnpjResource Cnpj { get; }
@@ -90,6 +94,13 @@ public sealed class NextApiClient : IDisposable
     public MercadoResource Mercado { get; }
     public CreditosResource Creditos { get; }
     public MonitoramentosResource Monitoramentos { get; }
+    public JobsResource Jobs { get; }
+
+    /// <summary>
+    /// Limites da última resposta recebida por este cliente (cabeçalhos <c>X-RateLimit-*</c>), ou nulo antes da primeira.
+    /// Com chamadas em paralelo, é a da que chegou por último.
+    /// </summary>
+    public RateLimitInfo? RateLimit => Volatile.Read(ref _rateLimit);
 
     /// <summary>Sandbox para chaves <c>nxa_test_</c>. O endereço é o mesmo: a API decide pela chave.</summary>
     public NextApiEnvironment Environment { get; }
@@ -110,72 +121,105 @@ public sealed class NextApiClient : IDisposable
         return url.GetLeftPart(UriPartial.Path).TrimEnd('/');
     }
 
-    internal async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    internal Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken) =>
+        SendAsync<T>(new NextApiRequest(method, path) { Body = body }, cancellationToken);
+
+    internal async Task<T> SendAsync<T>(NextApiRequest call, CancellationToken cancellationToken)
     {
-        // POST de lote consome créditos: nunca repete sozinho.
-        var retries = method == HttpMethod.Get ? _maxRetries : 0;
-        var payload = body is null ? null : JsonSerializer.Serialize(body, Json);
+        using var response = await SendCoreAsync(call, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NoContent) return default!;
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return (await JsonSerializer.DeserializeAsync<T>(stream, Json, cancellationToken).ConfigureAwait(false))!;
+    }
+
+    /// <summary>Devolve o corpo como stream, sem ler. O tempo-limite vale só até chegarem os cabeçalhos.</summary>
+    internal async Task<Stream> SendStreamAsync(NextApiRequest call, CancellationToken cancellationToken)
+    {
+        var response = await SendCoreAsync(call with { Stream = true }, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Fechar o stream libera a resposta e a conexão.
+            return await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Envia com as novas tentativas e devolve a resposta de sucesso (quem chama a descarta); erro vira exceção.</summary>
+    private async Task<HttpResponseMessage> SendCoreAsync(NextApiRequest call, CancellationToken cancellationToken)
+    {
+        // Só repete o que não cobra duas vezes: leituras e POST com Idempotency-Key. O lote síncrono nunca.
+        var retries = (call.Retry ?? call.Method == HttpMethod.Get) ? _maxRetries : 0;
+        var payload = call.Body is null ? null : JsonSerializer.Serialize(call.Body, Json);
 
         for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(method, _baseUrl + path);
+            using var request = new HttpRequestMessage(call.Method, _baseUrl + call.Path);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(call.Stream ? "*/*" : "application/json"));
             request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
             request.Headers.TryAddWithoutValidation("X-NextApi-Client", $"dotnet/{Version}");
             request.Headers.TryAddWithoutValidation("X-NextApi-Client-Info", _clientInfo);
+            if (call.IdempotencyKey is not null) request.Headers.TryAddWithoutValidation("Idempotency-Key", call.IdempotencyKey);
             if (payload is not null) request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            else if (call.Form is not null) request.Content = call.Form();
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(_timeout);
             HttpResponseMessage response;
-            try
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
-            {
-                if (attempt < retries)
+                timeout.CancelAfter(_timeout);
+                try
                 {
-                    await Task.Delay(Backoff(attempt + 1), cancellationToken).ConfigureAwait(false);
-                    continue;
+                    response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 }
-                var message = ex is OperationCanceledException
-                    ? $"Sem resposta da NextAPI em {_timeout.TotalMilliseconds:0} ms."
-                    : $"Falha de conexão com a NextAPI: {ex.Message}";
-                throw new NextApiConnectionException(message, inner: ex);
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                {
+                    if (attempt < retries)
+                    {
+                        await Task.Delay(Backoff(attempt + 1), cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+                    var message = ex is OperationCanceledException
+                        ? $"Sem resposta da NextAPI em {_timeout.TotalMilliseconds:0} ms."
+                        : $"Falha de conexão com a NextAPI: {ex.Message}";
+                    throw new NextApiConnectionException(message, inner: ex);
+                }
             }
 
+            var rateLimit = RateLimitInfo.FromHeaders(response.Headers);
+            if (rateLimit is not null) Volatile.Write(ref _rateLimit, rateLimit);
+
+            if (response.IsSuccessStatusCode) return response;
             using (response)
             {
                 var status = (int)response.StatusCode;
-                if (response.IsSuccessStatusCode)
-                {
-                    if (response.StatusCode == HttpStatusCode.NoContent) return default!;
-                    await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                    return (await JsonSerializer.DeserializeAsync<T>(stream, Json, cancellationToken).ConfigureAwait(false))!;
-                }
                 if (status is >= 300 and < 400)
                     throw new NextApiConnectionException(
                         $"A NextAPI respondeu com redirecionamento ({status}); o SDK não o segue para não reenviar a chave.", status);
 
                 var wait = RetryAfter(response);
-                if (Retryable.Contains(status) && attempt < retries)
+                // Retry-After acima do teto (o limite diário do sandbox, que volta à meia-noite) não é esperado: o erro sobe.
+                var fits = wait is null || wait <= MaxRetryAfter;
+                if (Retryable.Contains(status) && attempt < retries && fits)
                 {
                     await Task.Delay(wait ?? Backoff(attempt + 1), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                throw await ToException(response, wait, cancellationToken).ConfigureAwait(false);
+                throw await ToException(response, wait, rateLimit, cancellationToken).ConfigureAwait(false);
             }
         }
     }
 
-    private static async Task<NextApiException> ToException(HttpResponseMessage response, TimeSpan? wait, CancellationToken ct)
+    private static async Task<NextApiException> ToException(HttpResponseMessage response, TimeSpan? wait, RateLimitInfo? rateLimit,
+        CancellationToken ct)
     {
         var status = (int)response.StatusCode;
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         int? code = null;
-        string? message = null;
+        string? message = null, actionUrl = null;
         try
         {
             using var doc = JsonDocument.Parse(text);
@@ -183,6 +227,7 @@ public sealed class NextApiClient : IDisposable
             {
                 if (doc.RootElement.TryGetProperty("code", out var c) && c.TryGetInt32(out var n)) code = n;
                 if (doc.RootElement.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String) message = m.GetString();
+                if (doc.RootElement.TryGetProperty("actionUrl", out var a) && a.ValueKind == JsonValueKind.String) actionUrl = a.GetString();
             }
         }
         catch (JsonException)
@@ -192,32 +237,47 @@ public sealed class NextApiClient : IDisposable
         message = string.IsNullOrEmpty(message) ? $"HTTP {status}" : message;
         var requestId = response.Headers.TryGetValues("x-request-id", out var ids) ? ids.FirstOrDefault() : null;
 
-        return code switch
+        NextApiException error = code switch
         {
             NextApiErrorCodes.TokenNotProvided or NextApiErrorCodes.TokenInvalid or NextApiErrorCodes.SandboxDisabled
                 => new NextApiAuthenticationException(message, status, code, text, requestId),
+            NextApiErrorCodes.PlanBlockedForNonPayment or NextApiErrorCodes.PlanSuspended
+                => new NextApiAccountSuspendedException(message, status, code, text, requestId),
             NextApiErrorCodes.MissingCredits or NextApiErrorCodes.LiveSearchMissingCredits or NextApiErrorCodes.MonitoringInsufficientCredits
+                or NextApiErrorCodes.JobInsufficientCredits
                 => new NextApiInsufficientCreditsException(message, status, code, text, requestId),
             NextApiErrorCodes.RequiresPaidPlan or NextApiErrorCodes.LiveSearchNotAllowed or NextApiErrorCodes.MonitoringFreePlanLimit
                 => new NextApiPaidPlanRequiredException(message, status, code, text, requestId),
+            NextApiErrorCodes.TooManyRequests or NextApiErrorCodes.SandboxDailyLimit
+                => new NextApiRateLimitException(message, status, code, text, requestId, wait),
+            NextApiErrorCodes.JobInvalidRequest or NextApiErrorCodes.JobTooManyItems or NextApiErrorCodes.JobFileTooLarge
+                or NextApiErrorCodes.JobInvalidCursor
+                => new NextApiValidationException(message, status, code, text, requestId),
+            NextApiErrorCodes.JobTooManyActive or NextApiErrorCodes.JobNotCancelable or NextApiErrorCodes.JobIdempotencyConflict
+                => new NextApiConflictException(message, status, code, text, requestId),
+            NextApiErrorCodes.JobResultExpired
+                => new NextApiNotFoundException(message, status, code, text, requestId),
             _ => status switch
             {
                 401 or 403 => new NextApiAuthenticationException(message, status, code, text, requestId),
-                404 => new NextApiNotFoundException(message, status, code, text, requestId),
+                404 or 410 => new NextApiNotFoundException(message, status, code, text, requestId),
+                409 => new NextApiConflictException(message, status, code, text, requestId),
                 429 => new NextApiRateLimitException(message, status, code, text, requestId, wait),
                 >= 500 => new NextApiServerException(message, status, code, text, requestId),
-                400 or 422 => new NextApiValidationException(message, status, code, text, requestId),
+                400 or 413 or 422 => new NextApiValidationException(message, status, code, text, requestId),
                 _ => new NextApiException(message, status, code, text, requestId),
             },
         };
+        return error.WithDetails(string.IsNullOrEmpty(actionUrl) ? null : actionUrl, rateLimit);
     }
 
+    /// <summary><c>Retry-After</c> em segundos ou data HTTP, sem teto (quem decide se repete é o laço de tentativas).</summary>
     private static TimeSpan? RetryAfter(HttpResponseMessage response)
     {
         var header = response.Headers.RetryAfter;
         TimeSpan? wait = header?.Delta ?? (header?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
         if (wait is null) return null;
-        return wait < TimeSpan.Zero ? TimeSpan.Zero : wait > TimeSpan.FromSeconds(60) ? TimeSpan.FromSeconds(60) : wait;
+        return wait < TimeSpan.Zero ? TimeSpan.Zero : wait;
     }
 
     private static TimeSpan Backoff(int attempt)
@@ -240,6 +300,23 @@ public sealed class NextApiClient : IDisposable
         : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "darwin"
         : RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "windows"
         : "other";
+}
+
+/// <summary>Uma chamada à API, montada pelos recursos.</summary>
+internal sealed record NextApiRequest(HttpMethod Method, string Path)
+{
+    /// <summary>Corpo JSON.</summary>
+    public object? Body { get; init; }
+
+    /// <summary>Corpo montado a cada tentativa (multipart), já que o conteúdo é descartado com a requisição.</summary>
+    public Func<HttpContent>? Form { get; init; }
+
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>Pode repetir em falha transitória. Padrão: só GET.</summary>
+    public bool? Retry { get; init; }
+
+    public bool Stream { get; init; }
 }
 
 public enum NextApiEnvironment

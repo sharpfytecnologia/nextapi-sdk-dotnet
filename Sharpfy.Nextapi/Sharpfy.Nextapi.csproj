@@ -11,10 +11,10 @@
     <IsAotCompatible>false</IsAotCompatible>
 
     <PackageId>Sharpfy.Nextapi</PackageId>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Authors>Sharpfy</Authors>
     <Company>Sharpfy</Company>
-    <Description>SDK oficial da NextAPI para .NET: CNPJ (inclusive alfanumérico), CEP, sócios e mercado.</Description>
+    <Description>SDK oficial da NextAPI para .NET: CNPJ (inclusive alfanumérico), CEP, sócios, mercado, monitoramento e lotes assíncronos.</Description>
     <PackageTags>sharpfy;nextapi;cnpj;cep;receita-federal;simples-nacional;sdk</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://nextapi.com.br</PackageProjectUrl>
@@ -28,6 +28,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Sharpfy.Nextapi.Tests" />
     <None Include="..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\CHANGELOG.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <!-- Única dependência: a integração com IHttpClientFactory (AddNextApi). O cliente em si só usa a BCL. -->

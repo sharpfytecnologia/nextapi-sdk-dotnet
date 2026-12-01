@@ -1,5 +1,5 @@
 {
-  "$comment": "Contrato dos SDKs. Cada caso: a chamada canônica (recurso.método e argumentos) e a requisição exata que todo SDK deve montar. check.py garante que cada operação de openapi.json tem caso e que nenhum caso usa parâmetro inexistente. Os testes de cada SDK leem este arquivo. Caso com \"status\": 204 não tem corpo: a resposta é vazia e o método não devolve valor (null/None/void).",
+  "$comment": "Contrato dos SDKs. Cada caso: a chamada canônica (recurso.método e argumentos) e a requisição exata que todo SDK deve montar. check.py garante que cada operação de openapi.json tem caso e que nenhum caso usa parâmetro inexistente. Os testes de cada SDK leem este arquivo. Caso com \"status\": 204 não tem corpo: a resposta é vazia e o método não devolve valor (null/None/void). Caso com \"status\": 202 responde 202 com o corpo de \"response\". \"requestHeaders\": cabeçalhos que a requisição tem de levar. \"multipart\": o corpo é multipart/form-data com o CSV no campo arquivo (o primeiro argumento é o conteúdo do CSV) e os campos de texto listados; o teste confere o Content-Type e que o corpo contém cada parte. \"responseText\": a resposta é esse texto (streaming), e o método devolve os bytes dele, sem interpretar.",
   "cnpj": "11222333000181",
   "cases": [
     {
@@ -667,6 +667,367 @@
         "proximoCursor": null,
         "temMais": false
       }
+    },
+    {
+      "id": "cnpj.criarLote",
+      "args": [
+        [
+          "11.222.333/0001-81",
+          "45997418000153"
+        ]
+      ],
+      "method": "POST",
+      "path": "/v1/cnpj/lotes",
+      "query": {},
+      "status": 202,
+      "body": {
+        "cnpjs": [
+          "11.222.333/0001-81",
+          "45997418000153"
+        ]
+      },
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.consulta",
+        "estado": "recebido",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "pendentes": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        }
+      }
+    },
+    {
+      "id": "cnpj.criarLote.opcoes",
+      "call": "cnpj.criarLote",
+      "args": [
+        [
+          "11222333000181"
+        ],
+        {
+          "referencia": "pedido-42",
+          "permitirParcial": true,
+          "idempotencyKey": "pedido-42-v1"
+        }
+      ],
+      "method": "POST",
+      "path": "/v1/cnpj/lotes",
+      "query": {},
+      "status": 202,
+      "requestHeaders": {
+        "Idempotency-Key": "pedido-42-v1"
+      },
+      "body": {
+        "cnpjs": [
+          "11222333000181"
+        ],
+        "referencia": "pedido-42",
+        "permitirParcial": true
+      },
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.consulta",
+        "estado": "recebido",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "pendentes": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        }
+      }
+    },
+    {
+      "id": "cnpj.criarLoteTempoReal",
+      "args": [
+        [
+          "11222333000181"
+        ],
+        {
+          "toleranceDays": 7,
+          "referencia": "rt-1"
+        }
+      ],
+      "method": "POST",
+      "path": "/v1/cnpj/lotes/tempo-real",
+      "query": {},
+      "status": 202,
+      "body": {
+        "cnpjs": [
+          "11222333000181"
+        ],
+        "referencia": "rt-1",
+        "toleranceDays": 7
+      },
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.tempo_real",
+        "estado": "recebido",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "pendentes": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        }
+      }
+    },
+    {
+      "id": "cnpj.criarLoteCsv",
+      "args": [
+        "cnpj\n11.222.333/0001-81\n45997418000153\n",
+        {
+          "referencia": "planilha",
+          "permitirParcial": true
+        }
+      ],
+      "method": "POST",
+      "path": "/v1/cnpj/lotes",
+      "query": {},
+      "status": 202,
+      "multipart": {
+        "arquivo": "cnpj\n11.222.333/0001-81\n45997418000153\n",
+        "fields": {
+          "referencia": "planilha",
+          "permitirParcial": "true"
+        }
+      },
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.consulta",
+        "estado": "recebido",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "pendentes": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        }
+      }
+    },
+    {
+      "id": "cnpj.criarLoteTempoRealCsv",
+      "args": [
+        "cnpj\n11.222.333/0001-81\n45997418000153\n",
+        {
+          "toleranceDays": 0,
+          "idempotencyKey": "csv-1"
+        }
+      ],
+      "method": "POST",
+      "path": "/v1/cnpj/lotes/tempo-real",
+      "query": {},
+      "status": 202,
+      "requestHeaders": {
+        "Idempotency-Key": "csv-1"
+      },
+      "multipart": {
+        "arquivo": "cnpj\n11.222.333/0001-81\n45997418000153\n",
+        "fields": {
+          "toleranceDays": "0"
+        }
+      },
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.tempo_real",
+        "estado": "recebido",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "pendentes": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        }
+      }
+    },
+    {
+      "id": "jobs.listar",
+      "args": [
+        {
+          "estado": "processando",
+          "tipo": "cnpj.consulta",
+          "cursor": "c1",
+          "limite": 50
+        }
+      ],
+      "method": "GET",
+      "path": "/v1/jobs",
+      "query": {
+        "estado": "processando",
+        "tipo": "cnpj.consulta",
+        "cursor": "c1",
+        "limite": "50"
+      },
+      "response": {
+        "items": [
+          {
+            "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+            "tipo": "cnpj.consulta",
+            "estado": "recebido",
+            "referencia": "pedido-42",
+            "itens": {
+              "total": 2,
+              "pendentes": 2
+            },
+            "custoEstimado": 2,
+            "links": {
+              "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+              "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+              "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+            }
+          }
+        ],
+        "proximoCursor": null,
+        "temMais": false
+      }
+    },
+    {
+      "id": "jobs.listar.semFiltro",
+      "call": "jobs.listar",
+      "args": [],
+      "method": "GET",
+      "path": "/v1/jobs",
+      "query": {},
+      "response": {
+        "items": [],
+        "temMais": false
+      }
+    },
+    {
+      "id": "jobs.obter",
+      "args": [
+        "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f"
+      ],
+      "method": "GET",
+      "path": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+      "query": {},
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.consulta",
+        "estado": "concluido",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "processados": 2,
+          "ok": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        },
+        "custoRealizado": 2
+      }
+    },
+    {
+      "id": "jobs.listarItens",
+      "args": [
+        "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        {
+          "cursor": "c2",
+          "situacao": "ok",
+          "limite": 500
+        }
+      ],
+      "method": "GET",
+      "path": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+      "query": {
+        "cursor": "c2",
+        "situacao": "ok",
+        "limite": "500"
+      },
+      "response": {
+        "items": [
+          {
+            "posicao": 1,
+            "entrada": "11222333000181",
+            "cnpj": "11222333000181",
+            "situacao": "ok",
+            "creditos": 1,
+            "resultado": {
+              "cnpj": "11222333000181",
+              "razaoSocial": "ACME LTDA"
+            }
+          }
+        ],
+        "temMais": false
+      }
+    },
+    {
+      "id": "jobs.baixarResultado",
+      "args": [
+        "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        {
+          "formato": "csv"
+        }
+      ],
+      "method": "GET",
+      "path": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado",
+      "query": {
+        "formato": "csv"
+      },
+      "responseText": "posicao;cnpj;situacao\n1;11222333000181;ok\n2;45997418000153;ok\n",
+      "responseContentType": "text/csv; charset=utf-8"
+    },
+    {
+      "id": "jobs.baixarResultado.jsonl",
+      "call": "jobs.baixarResultado",
+      "args": [
+        "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f"
+      ],
+      "method": "GET",
+      "path": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado",
+      "query": {},
+      "responseText": "{\"posicao\":1,\"situacao\":\"ok\"}\n{\"posicao\":2,\"situacao\":\"ok\"}\n",
+      "responseContentType": "application/x-ndjson; charset=utf-8"
+    },
+    {
+      "id": "jobs.cancelar",
+      "args": [
+        "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f"
+      ],
+      "method": "POST",
+      "path": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/cancelamento",
+      "query": {},
+      "response": {
+        "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+        "tipo": "cnpj.consulta",
+        "estado": "cancelado",
+        "referencia": "pedido-42",
+        "itens": {
+          "total": 2,
+          "pendentes": 2
+        },
+        "custoEstimado": 2,
+        "links": {
+          "job": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+          "itens": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/itens",
+          "resultado": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f/resultado"
+        }
+      }
     }
   ],
   "errors": [
@@ -693,18 +1054,22 @@
       "body": {
         "status": "error",
         "code": 1004,
-        "message": "Não há créditos restantes."
+        "message": "Não há créditos restantes.",
+        "actionUrl": "https://app.nextapi.com.br/plano#creditos"
       },
-      "error": "insufficientCredits"
+      "error": "insufficientCredits",
+      "actionUrl": "https://app.nextapi.com.br/plano#creditos"
     },
     {
-      "status": 405,
+      "status": 400,
       "body": {
         "status": "error",
         "code": 1006,
-        "message": "Não há créditos restantes para consultas em tempo real."
+        "message": "Não há créditos restantes para consultas em tempo real.",
+        "actionUrl": "https://app.nextapi.com.br/plano#creditos"
       },
-      "error": "insufficientCredits"
+      "error": "insufficientCredits",
+      "actionUrl": "https://app.nextapi.com.br/plano#creditos"
     },
     {
       "status": 405,
@@ -716,7 +1081,7 @@
       "error": "paidPlanRequired"
     },
     {
-      "status": 405,
+      "status": 400,
       "body": {
         "status": "error",
         "code": 1005,
@@ -777,18 +1142,157 @@
       "body": {
         "status": "error",
         "code": 1024,
-        "message": "Créditos insuficientes para monitorar os CNPJs."
+        "message": "Créditos insuficientes para monitorar os CNPJs.",
+        "actionUrl": "https://app.nextapi.com.br/plano#creditos"
       },
-      "error": "insufficientCredits"
+      "error": "insufficientCredits",
+      "actionUrl": "https://app.nextapi.com.br/plano#creditos"
     },
     {
       "status": 402,
       "body": {
         "status": "error",
         "code": 1025,
-        "message": "O plano gratuito monitora até 10 CNPJs."
+        "message": "O plano gratuito monitora até 10 CNPJs.",
+        "actionUrl": "https://app.nextapi.com.br/plano"
       },
-      "error": "paidPlanRequired"
+      "error": "paidPlanRequired",
+      "actionUrl": "https://app.nextapi.com.br/plano"
+    },
+    {
+      "status": 403,
+      "body": {
+        "status": "error",
+        "code": 1026,
+        "message": "O acesso da conta está suspenso por pagamento em atraso da assinatura.",
+        "actionUrl": "https://app.nextapi.com.br/plano"
+      },
+      "error": "accountSuspended",
+      "actionUrl": "https://app.nextapi.com.br/plano"
+    },
+    {
+      "status": 403,
+      "body": {
+        "status": "error",
+        "code": 1027,
+        "message": "O plano da conta está suspenso.",
+        "actionUrl": "https://app.nextapi.com.br/plano"
+      },
+      "error": "accountSuspended",
+      "actionUrl": "https://app.nextapi.com.br/plano"
+    },
+    {
+      "status": 429,
+      "body": {
+        "status": "error",
+        "code": 1015,
+        "message": "O limite diário do sandbox (1000 requisições) foi atingido."
+      },
+      "error": "rateLimit",
+      "retryable": false,
+      "headers": {
+        "retry-after": "3600",
+        "x-request-id": "req-1"
+      },
+      "retryAfterSeconds": 3600
+    },
+    {
+      "status": 429,
+      "body": {
+        "status": "error",
+        "code": 1003,
+        "message": "O número de requisições por minuto excedeu o limite do plano."
+      },
+      "error": "rateLimit",
+      "retryable": true,
+      "headers": {
+        "retry-after": "0",
+        "x-request-id": "req-1"
+      },
+      "retryAfterSeconds": 0
+    },
+    {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "code": 1028,
+        "message": "Corpo vazio."
+      },
+      "error": "validation"
+    },
+    {
+      "status": 413,
+      "body": {
+        "status": "error",
+        "code": 1029,
+        "message": "O lote aceita até 10000 CNPJs por job e recebeu 10001."
+      },
+      "error": "validation"
+    },
+    {
+      "status": 413,
+      "body": {
+        "status": "error",
+        "code": 1030,
+        "message": "O arquivo passa de 5 MB."
+      },
+      "error": "validation"
+    },
+    {
+      "status": 402,
+      "body": {
+        "status": "error",
+        "code": 1031,
+        "message": "Créditos insuficientes: o lote custa até 10 créditos e o saldo é 2.",
+        "actionUrl": "https://app.nextapi.com.br/plano#creditos"
+      },
+      "error": "insufficientCredits",
+      "actionUrl": "https://app.nextapi.com.br/plano#creditos"
+    },
+    {
+      "status": 409,
+      "body": {
+        "status": "error",
+        "code": 1032,
+        "message": "Já há 3 job(s) em andamento neste ambiente."
+      },
+      "error": "conflict"
+    },
+    {
+      "status": 400,
+      "body": {
+        "status": "error",
+        "code": 1033,
+        "message": "Cursor inválido."
+      },
+      "error": "validation"
+    },
+    {
+      "status": 409,
+      "body": {
+        "status": "error",
+        "code": 1034,
+        "message": "O job já terminou (estado concluido) e não pode ser cancelado."
+      },
+      "error": "conflict"
+    },
+    {
+      "status": 410,
+      "body": {
+        "status": "error",
+        "code": 1035,
+        "message": "O resultado deste job expirou e foi apagado."
+      },
+      "error": "notFound"
+    },
+    {
+      "status": 409,
+      "body": {
+        "status": "error",
+        "code": 1036,
+        "message": "Esta Idempotency-Key já foi usada com outro conteúdo nas últimas 24 horas."
+      },
+      "error": "conflict"
     }
   ],
   "invalid": [
@@ -1102,6 +1606,51 @@
         "../credits"
       ],
       "reason": "caminho injetado no lugar do CNPJ"
+    },
+    {
+      "call": "cnpj.criarLote",
+      "args": [
+        []
+      ],
+      "reason": "lote assíncrono vazio"
+    },
+    {
+      "call": "cnpj.criarLote",
+      "args": [
+        {
+          "$repeat": "11222333000181",
+          "count": 10001
+        }
+      ],
+      "reason": "lote assíncrono acima de 10.000 (o teste expande {$repeat, count} numa lista com count cópias)"
+    },
+    {
+      "call": "cnpj.criarLoteTempoReal",
+      "args": [
+        []
+      ],
+      "reason": "lote em tempo real vazio"
+    },
+    {
+      "call": "jobs.obter",
+      "args": [
+        "../credits"
+      ],
+      "reason": "id do job injetado no caminho"
+    },
+    {
+      "call": "jobs.listarItens",
+      "args": [
+        "123"
+      ],
+      "reason": "id do job não é um UUID"
+    },
+    {
+      "call": "jobs.cancelar",
+      "args": [
+        "../../v1/credits"
+      ],
+      "reason": "id do job injetado no caminho"
     }
   ],
   "valid": [
@@ -1112,6 +1661,25 @@
       ],
       "path": "/v1/cnpj/12ABC34501DE35",
       "reason": "CNPJ alfanumérico (IN RFB 2.229/2024) passa pelo SDK; quem decide é a API"
+    },
+    {
+      "call": "cnpj.criarLote",
+      "args": [
+        [
+          "123",
+          "11.222.333/0001-81"
+        ]
+      ],
+      "path": "/v1/cnpj/lotes",
+      "reason": "o lote assíncrono não valida cada CNPJ: a API devolve a entrada ruim como item invalido sem derrubar o job"
+    },
+    {
+      "call": "jobs.obter",
+      "args": [
+        "3F2B8C1E-5D4A-4E6B-9C7D-0A1B2C3D4E5F"
+      ],
+      "path": "/v1/jobs/3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+      "reason": "id em maiúsculas é aceito e vai em minúsculas"
     }
   ],
   "headers": {
@@ -1123,5 +1691,178 @@
       "sanitized": "minhaapp/1.2X-Evil1"
     },
     "allowed": "A-Za-z0-9._/@+-, até 64 caracteres"
+  },
+  "errorsDoc": "Cada erro: a resposta (status e corpo) e a classe esperada. \"headers\" substitui os cabeçalhos padrão do teste (x-request-id: req-1 e retry-after: 0). \"retryable\": true → 3 tentativas com maxRetries 2; senão 1. \"actionUrl\": o erro expõe esse link. \"retryAfterSeconds\": o erro de limite expõe esse tempo de espera, sem o teto de 60 s (quem passa do teto não é repetido). accountSuspended é subclasse de authentication (403 já era authentication); conflict é a classe do 409.",
+  "rateLimit": {
+    "$comment": "Cabeçalhos X-RateLimit-* de toda resposta autenticada. O SDK guarda os da última resposta no cliente e os põe no erro. Sem os cabeçalhos, nada (null/None/nil).",
+    "headers": {
+      "X-RateLimit-Limit": "60",
+      "X-RateLimit-Remaining": "59",
+      "X-RateLimit-Reset": "0",
+      "X-RateLimit-Limit-Day": "1000",
+      "X-RateLimit-Remaining-Day": "998"
+    },
+    "expected": {
+      "limit": 60,
+      "remaining": 59,
+      "reset": 0,
+      "limitDay": 1000,
+      "remainingDay": 998
+    },
+    "productionHeaders": {
+      "X-RateLimit-Limit": "120",
+      "X-RateLimit-Remaining": "0",
+      "X-RateLimit-Reset": "17"
+    },
+    "productionExpected": {
+      "limit": 120,
+      "remaining": 0,
+      "reset": 17,
+      "limitDay": null,
+      "remainingDay": null
+    }
+  },
+  "pagination": {
+    "$comment": "jobs.iterarItens segue proximoCursor enquanto temMais, e devolve os itens de todas as páginas em ordem.",
+    "call": "jobs.iterarItens",
+    "args": [
+      "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+      {
+        "situacao": "ok",
+        "limite": 2
+      }
+    ],
+    "pages": [
+      {
+        "query": {
+          "situacao": "ok",
+          "limite": "2"
+        },
+        "response": {
+          "items": [
+            {
+              "posicao": 1
+            },
+            {
+              "posicao": 2
+            }
+          ],
+          "proximoCursor": "p2",
+          "temMais": true
+        }
+      },
+      {
+        "query": {
+          "situacao": "ok",
+          "limite": "2",
+          "cursor": "p2"
+        },
+        "response": {
+          "items": [
+            {
+              "posicao": 3
+            }
+          ],
+          "proximoCursor": null,
+          "temMais": false
+        }
+      }
+    ],
+    "positions": [
+      1,
+      2,
+      3
+    ]
+  },
+  "wait": {
+    "$comment": "jobs.aguardar consulta GET /v1/jobs/{id} até um estado final (concluido, concluido_parcial, falhou, cancelado) e devolve o job. Pausado não é final. No teste, intervalo de 1 ms; com o job sempre em processando e tempo-limite curto (50 ms), lança o erro de tempo esgotado (timeout).",
+    "id": "3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f",
+    "sequence": [
+      "recebido",
+      "processando",
+      "pausado_saldo",
+      "concluido_parcial"
+    ],
+    "final": [
+      "concluido",
+      "concluido_parcial",
+      "falhou",
+      "cancelado"
+    ]
+  },
+  "webhooks": {
+    "$comment": "verificarAssinatura(corpo, cabecalho, segredo, toleranciaSegundos=300, agora): HMAC-SHA256 do segredo sobre t + \".\" + corpo (bytes exatos recebidos), em hexadecimal minúsculo. Vale se qualquer v1 conferir (na rotação vêm duas) e se |agora - t| <= tolerância. Comparação em tempo constante. Cabeçalho malformado: false, sem exceção. Serve ao monitoramento e aos eventos job.*.",
+    "header": "X-Nextapi-Signature",
+    "body": "{\"id\":\"evt_1\",\"tipo\":\"job.concluido\",\"job\":{\"id\":\"3f2b8c1e-5d4a-4e6b-9c7d-0a1b2c3d4e5f\",\"estado\":\"concluido\"}}",
+    "secret": "whsec_atual",
+    "vectors": [
+      {
+        "id": "valida",
+        "header": "t=1764600000,v1=2acb2a76133aaf156c79cc4a97c8d28ef14ce0ec7c18bfe6969c06c006f42ec6",
+        "now": 1764600010,
+        "valid": true
+      },
+      {
+        "id": "rotacao",
+        "header": "t=1764600000,v1=0bc432e90c21db233c15b4bbaf8e18fde67d2b6b179acdfb6013f1c8aa931e6d,v1=2acb2a76133aaf156c79cc4a97c8d28ef14ce0ec7c18bfe6969c06c006f42ec6",
+        "now": 1764600000,
+        "valid": true
+      },
+      {
+        "id": "segredo.errado",
+        "header": "t=1764600000,v1=0bc432e90c21db233c15b4bbaf8e18fde67d2b6b179acdfb6013f1c8aa931e6d",
+        "now": 1764600000,
+        "valid": false
+      },
+      {
+        "id": "corpo.alterado",
+        "header": "t=1764600000,v1=0f2f0145e66b9c9b4327bbb240614f14e733f52e4a49cbe944295afa12fc9ca0",
+        "now": 1764600000,
+        "valid": false
+      },
+      {
+        "id": "expirada",
+        "header": "t=1764600000,v1=2acb2a76133aaf156c79cc4a97c8d28ef14ce0ec7c18bfe6969c06c006f42ec6",
+        "now": 1764600301,
+        "valid": false
+      },
+      {
+        "id": "futura",
+        "header": "t=1764600000,v1=2acb2a76133aaf156c79cc4a97c8d28ef14ce0ec7c18bfe6969c06c006f42ec6",
+        "now": 1764599699,
+        "valid": false
+      },
+      {
+        "id": "tolerancia.maior",
+        "header": "t=1764600000,v1=2acb2a76133aaf156c79cc4a97c8d28ef14ce0ec7c18bfe6969c06c006f42ec6",
+        "now": 1764600600,
+        "tolerance": 900,
+        "valid": true
+      },
+      {
+        "id": "sem.t",
+        "header": "v1=2acb2a76133aaf156c79cc4a97c8d28ef14ce0ec7c18bfe6969c06c006f42ec6",
+        "now": 1764600000,
+        "valid": false
+      },
+      {
+        "id": "sem.v1",
+        "header": "t=1764600000",
+        "now": 1764600000,
+        "valid": false
+      },
+      {
+        "id": "vazio",
+        "header": "",
+        "now": 1764600000,
+        "valid": false
+      },
+      {
+        "id": "lixo",
+        "header": "abc,=,t=x,v1=zz",
+        "now": 1764600000,
+        "valid": false
+      }
+    ]
   }
 }

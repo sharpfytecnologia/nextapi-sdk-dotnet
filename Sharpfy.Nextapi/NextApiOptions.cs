@@ -9,10 +9,13 @@ public sealed class NextApiOptions
     /// <summary>Padrão <c>https://api.nextapi.com.br</c>; só https (http apenas para localhost).</summary>
     public Uri BaseUrl { get; set; } = new("https://api.nextapi.com.br");
 
-    /// <summary>Tempo máximo de cada tentativa. Padrão 30 s.</summary>
+    /// <summary>Tempo máximo de cada tentativa. Padrão 30 s. No download do resultado de um job, vale até a resposta começar.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Novas tentativas em falha transitória (429, 502, 503, 504, rede), só em leituras. Padrão 2.</summary>
+    /// <summary>
+    /// Novas tentativas em falha transitória (429, 502, 503, 504, rede), só em leituras e na criação de lote assíncrono
+    /// com Idempotency-Key. Padrão 2.
+    /// </summary>
     public int MaxRetries { get; set; } = 2;
 
     /// <summary>Complemento do User-Agent para identificar a sua aplicação (ex.: <c>minha-app/1.2</c>).</summary>
